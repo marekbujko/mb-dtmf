@@ -6,6 +6,8 @@ An **MT8870** decoder converts tones (e.g. from a phone) into a 4-bit code, and 
 
 Inspired by Maxihra, a 1990s TV show also broadcast in Slovakia, this project is designed mainly for playing PlayStation games in DuckStation (D-Pad, face buttons, L1/L2/R1/R2), while profiles P3 and P4 work as a plain numeric keyboard.
 
+The **+pass versions** (`pulse+pass.ino`, `hold+pass.ino`) add a DTMF password lock and a P3 layout for a radio with a 3×4 keypad, see [Versions](#versions).
+
 
 ## Contents
 
@@ -14,6 +16,7 @@ Inspired by Maxihra, a 1990s TV show also broadcast in Slovakia, this project is
 - [Hardware](#hardware)
 - [Wiring](#wiring)
 - [Profiles and mapping](#profiles-and-mapping)
+- [Lock and password](#lock-and-password)
 - [Configuration](#configuration)
 - [Debug](#debug)
 - [Known limitations](#known-limitations)
@@ -24,6 +27,11 @@ Inspired by Maxihra, a 1990s TV show also broadcast in Slovakia, this project is
 - Decodes all 16 DTMF symbols (`0-9`, `*`, `#`, `A-D`).
 - 4 profiles, switched with tones `A`, `B`, `C`, `D`.
 - Active profile indicated by the LED (number of blinks = profile number).
+- **+pass versions only:**
+  - Password lock: the keyboard stays locked until a DTMF password is received.
+  - Auto-lock after 1 minute without any DTMF tone, and lock on request by a DTMF code.
+  - Short LED flash every 2 s while locked.
+  - P3 laid out for a radio keypad.
 - Supports special keys (arrow keys) as well as regular characters.
 - Debouncing of the StD signal.
 - Non-blocking LED (state machine).
@@ -39,6 +47,13 @@ Inspired by Maxihra, a 1990s TV show also broadcast in Slovakia, this project is
 | Best for | menus, single hits | movement in games (holding a direction) |
 
 **Note on the hold version:** holding works only if the source actually keeps playing the tone while the button is pressed. Some phones play only a fixed ~100-150 ms tone when dialing.
+
+### +pass versions
+
+`pulse+pass.ino` and `hold+pass.ino` are `pulse.ino` and `hold.ino` with these additions, everything else is identical:
+
+- password lock, auto-lock and lock on request (see [Lock and password](#lock-and-password)),
+- P3 laid out for a radio with a 3×4 keypad (in `pulse.ino` and `hold.ino` P3 is a numeric keyboard).
 
 ## Hardware
 
@@ -83,6 +98,8 @@ The code is converted using the `mt8870Map` array:
 
 Profile switching: `A` = P1, `B` = P2, `C` = P3, `D` = P4.
 
+A source without `A-D` keys (e.g. a radio with a 3×4 keypad) cannot switch profiles. It stays on the profile set by `activeProfile` in the code (`0` = P1 ... `3` = P4). In the +pass versions profile switching works only while the keyboard is unlocked.
+
 
 ## Profiles and mapping
 
@@ -124,9 +141,38 @@ Compared to P1: `1` = D-Pad Left, `2` = D-Pad Right, `9` = Cross, Triangle is on
 | * | L2 | `1` |
 | # | Square | `s` |
 
-### P3 and P4
+### P3 (DuckStation, radio keypad, +pass versions)
+
+Made for a radio with a 3×4 keypad and no `A-D` keys:
+
+```
+1 = L1          2 = Triangle   3 = R1           * = Cross
+4 = D-Pad Left  5 = D-Pad Up   6 = D-Pad Right  0 = Circle
+7 = L2          8 = D-Pad Down 9 = R2           # = Square
+```
+
+Compared to P1: the D-Pad keeps its P1 shape (Left Up Right, Down below Up) shifted up one row, `*` = Cross and `#` = Square stay as in P1, `0` = Circle.
+
+| DTMF | PS button | Key |
+|---|---|---|
+| 0 | Circle | `z` |
+| 1 | L1 | `q` |
+| 2 | Triangle | `a` |
+| 3 | R1 | `e` |
+| 4 | D-Pad Left | ← |
+| 5 | D-Pad Up | ↑ |
+| 6 | D-Pad Right | → |
+| 7 | L2 | `1` |
+| 8 | D-Pad Down | ↓ |
+| 9 | R2 | `3` |
+| * | Cross | `x` |
+| # | Square | `s` |
+
+### P4
 
 Numeric keyboard: `0-9`, `*`, `#` are sent as the same characters. Tones A-D are used for profile switching, so they are not mapped.
+
+In `pulse.ino` and `hold.ino` P3 is the same numeric keyboard.
 
 ### Custom profile
 
@@ -141,6 +187,20 @@ KeyAction profileP3[16] =
 };
 ```
 
+## Lock and password
+
+Available in `pulse+pass.ino` and `hold+pass.ino` only.
+
+After power-up the keyboard is **locked**: no key is sent and tones `A-D` do not switch profiles. The built-in LED gives a short flash every 2 s (there is no profile blink at power-up).
+
+- **Unlock:** send the password (`PASSWORD`, default `1234`). The last received characters are compared with the password, so extra tones before it do not matter. A pause longer than `PASS_DIGIT_TIMEOUT` (5 s) between two characters starts the entry over. After unlocking, the LED blinks the active profile number. The tones of the password send no keys.
+- **Auto-lock:** after `LOCK_TIMEOUT` (1 min) without any DTMF tone the keyboard locks again and a pressed key is released. A tone that is being held counts as activity.
+- **Lock on request:** send `LOCK_CODE` (default `*0#`) while unlocked. The characters must follow each other within `LOCK_CODE_TIMEOUT` (3 s).
+- The **active profile is kept** after both kinds of locking.
+- Both codes may contain `0-9 * # A B C D`.
+
+**Lock code and key presses:** the code cannot be recognised in advance, so its tones are executed as normal keys until the code is complete. With `*0#` in P3 that means Cross and Circle are pressed before `#` locks (the last tone is consumed). A code made only of `A-D` tones (e.g. `DDD`) sends no keys: it only switches profiles, and the profile is restored on lock. A source without `A-D` keys has to use `0-9 * #`.
+
 ## Configuration
 
 | Constant | Default | Meaning |
@@ -151,6 +211,14 @@ KeyAction profileP3[16] =
 | `KEY_TIME` | 80 ms | key press length (**pulse** only) |
 | `RELEASE_TIMEOUT` | 60 ms | end of tone without StD activity (**hold** only) |
 | `LED_INTERVAL` | 120 ms | LED blink speed |
+| `PASSWORD` | `"1234"` | unlock password (`0-9 * # A-D`) |
+| `LOCK_TIMEOUT` | 60000 ms | auto-lock after this time without any DTMF |
+| `PASS_DIGIT_TIMEOUT` | 5000 ms | max pause between password characters |
+| `LOCK_CODE` | `"*0#"` | lock-on-request code |
+| `LOCK_CODE_TIMEOUT` | 3000 ms | max pause between lock code characters |
+| `LOCK_BLINK_PERIOD` / `LOCK_BLINK_ON` | 2000 / 50 ms | LED flash period / length while locked |
+
+The rows from `PASSWORD` to `LOCK_BLINK_ON` exist in the +pass versions only.
 
 ## Debug
 
@@ -159,10 +227,31 @@ With `DEBUG = true` the sketch waits for the serial port for up to 3 s, then pri
 ```
 MT8870 DTMF Keyboard
 Active profile: P1
+Key: z
+DTMF=5
+Profile: P2
+DTMF=13
+```
+
+The +pass versions additionally print the lock state, and print `DTMF=` before the action it triggers:
+
+```
+MT8870 DTMF Keyboard
+Active profile: P1
+Keyboard LOCKED - waiting for password
+DTMF=1
+DTMF=2
+DTMF=3
+DTMF=4
+UNLOCKED
 DTMF=5
 Key: z
+DTMF=13
 Profile: P2
+LOCKED
 ```
+
+While locked, tones are only printed as `DTMF=<code>` (0-15) and no key is sent.
 
 The hold version additionally prints `Key DOWN` and `Key released`.
 
@@ -174,6 +263,8 @@ If you don't need the serial monitor, set `DEBUG = false` to skip the startup wa
 - **Hold version:** when the same key is tapped very quickly, the second tap may be lost (state is reset only after `RELEASE_TIMEOUT`). Release is delayed by `RELEASE_TIMEOUT`.
 - **Latency** over a call is 100 ms or more. A direct audio cable is much better.
 - Too high a source volume can distort the signal and worsen detection.
+- **+pass versions: the lock is a convenience, not security.** The password and the lock code are plain text in the source, and DTMF tones sent over a radio or a call can be heard or recorded by others.
+- **+pass versions: lock code tones act as keys** until the code is complete (see [Lock and password](#lock-and-password)).
 
 ### Incompatible call technologies
 
@@ -191,11 +282,15 @@ Recommendation: disable VoLTE (and Wi-Fi Calling) in the phone settings so the c
 ```
 .
 ├── pulse/
-│   └── pulse.ino
+│   ├── pulse.ino
+│   └── pulse+pass.ino
 ├── hold/
-│   └── hold.ino
+│   ├── hold.ino
+│   └── hold+pass.ino
 └── README.md
 ```
+
+The +pass versions are stored next to the originals. The Arduino IDE builds all `.ino` files of a folder together, so to use a variant in the IDE, copy only the wanted file into its own folder with the same name. The IDE accepts only letters, numbers, `_`, `-` and `.` in sketch names, so use e.g. `pulse-pass/pulse-pass.ino`.
 
 ## MIT license
 
